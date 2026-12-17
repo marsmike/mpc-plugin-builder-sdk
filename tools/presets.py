@@ -286,8 +286,11 @@ def load_source(project):
     if not isinstance(data, dict) or not isinstance(data.get("presets"), list):
         raise PresetError('%s: the top level must be {"presets": [ ... ]}' % path)
     for k in data:
-        if k not in ("presets", "$schema", "comment"):
-            raise PresetError('%s: unknown key "%s" (allowed: presets)' % (path, k))
+        if k not in ("presets", "keep", "$schema", "comment"):
+            raise PresetError('%s: unknown key "%s" (allowed: presets, keep)' % (path, k))
+    keep = data.get("keep", [])
+    if not isinstance(keep, list) or not all(isinstance(x, str) for x in keep):
+        raise PresetError('%s: "keep" must be a list of parameter ids' % path)
     return data
 
 
@@ -485,6 +488,37 @@ def build_chunks(project, manifest, desc, resolved):
     return chunks
 
 
+def check_keep(source, desc):
+    """presets.json "keep": parameter ids the preset files leave out, so loading a preset keeps the player's value
+    (a master tune, a room EQ, a meter's range). They must exist, and no preset may set them."""
+    keep = set(source.get("keep", []))
+    ids = {p["id"] for p in desc["params"]}
+    unknown = sorted(keep - ids)
+    if unknown:
+        raise PresetError('presets.json "keep": the plugin has no parameter with id %s' % ", ".join('"%s"' % u for u in unknown))
+    for i, e in enumerate(source["presets"]):
+        set_here = keep & set((e.get("values") or {}).keys())
+        if set_here:
+            raise PresetError('preset "%s" sets %s, which "keep" leaves out of every preset file'
+                              % (e.get("name", "#%d" % i), ", ".join(sorted(set_here))))
+    return keep
+
+
+def strip_chunk(chunk, keep):
+    """The framework's state chunk ('MPCP') without the parameters in keep. The framework sets only the parameters a
+    state lists and leaves the others alone, so these keep their current value when the preset is loaded."""
+    version, n = struct.unpack("<II", chunk[4:12])
+    pos, entries = 12, []
+    for _ in range(n):
+        start = pos
+        id_len = chunk[pos]
+        pid = chunk[pos + 1:pos + 1 + id_len].decode("utf-8", "replace")
+        pos += 1 + id_len + 4 + (4 if version >= 2 else 0)
+        if pid not in keep:
+            entries.append(chunk[start:pos])
+    return chunk[:4] + struct.pack("<II", version, len(entries)) + b"".join(entries) + chunk[pos:]
+
+
 def build(project, out_folder=None, rep=None, write=True):
     """Makes the preset files for a project. Returns the list of resolved presets (with "path" when written), or None
     if the project has no presets/presets.json. out_folder: the plugin folder to put Presets/ in (default: the
@@ -504,6 +538,9 @@ def build(project, out_folder=None, rep=None, write=True):
         raise PresetError('plugin.json "uid" (%s = 0x%X) is not the id the plugin reports (0x%X). Fix one so they match; presets '
                           'are matched by it.' % (manifest.get("uid"), uid, desc["vst"]["uniqueID"]))
     chunks = build_chunks(project, manifest, desc, resolved)
+    keep = check_keep(source, desc)
+    if keep:
+        chunks = [strip_chunk(c, keep) for c in chunks]
     fp = fingerprint(manifest, desc)
     if write:
         out_folder = out_folder or os.path.join(project, "build", folder_name(manifest))

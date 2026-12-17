@@ -34,8 +34,9 @@ python tools/build.py plugins/<Name>                            # makes <output 
 python tools/presets.py check plugins/<Name>                    # values valid? files consistent and not stale?
 ```
 
-`presets.json`: `{"presets": [ {"name", "folder"?, "group"?, "number"?, "base"?, "values"?} ]}`; the order of the file is the order of the presets. Rules to apply every time:
+`presets.json`: `{"keep"?: [ids], "presets": [ {"name", "folder"?, "group"?, "number"?, "base"?, "values"?} ]}`; the order of the file is the order of the presets. Rules to apply every time:
 
+- **Settings for the room, not the sound** (a master tune, a transpose, a room EQ): list their ids in `"keep"`, so the preset files leave them out and loading a preset does not reset them (`docs/presets.md`). No preset may set them.
 - **Keys in `values` are parameter ids** (the first argument of `floatParam("cutoff", ...)`), not screen names. Choices by **label** (`"Saw"`), switches `true`/`false`, everything else a plain number in the parameter's units. Leave a value out to keep the base/default. The tool rejects bad ids and out-of-range values and says what to fix; fix `presets.json`, never the generated files.
 - **The first preset (position 0, `"number": 0`) is the plugin's default sound.** By custom it is a "basic" patch showing the plugin's main timbre: sometimes an init patch, more often a good simple demo sound that illustrates what the plugin does well. Not an extreme or silent sound.
 - **Numbers and names**: numbering is automatic (first is 1; set `"number": 0` on `Init` by convention); numbers must increase. The MPC splits file names at `-`, so a `-` in a name becomes a space (the tool tells you). **A group needs a folder.** Only numbered files (all of ours) can have groups and folders.

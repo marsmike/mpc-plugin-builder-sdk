@@ -106,6 +106,12 @@ Everything needs a native build first (`python tools/build.py plugins/<Name> --t
 | `values` | Optional. The parameters this preset sets, keyed by **parameter id** (the first argument of `floatParam("cutoff", ...)`), not by the name shown on screen. Anything you leave out keeps the value it starts from (see `base`). |
 | `base` | Optional. Start from another preset **earlier in the file** (`"Fat Bass"`) or from one of the plugin's built-in programs (`"program:Pluck"`) instead of the parameter defaults. |
 
+**Settings a preset should not change.** A top-level `"keep": ["transpose", "fine", ...]` lists parameter ids the preset
+files leave out. The framework sets only the parameters a preset file lists, so a player's value for these stays when
+they load another preset: a master tune, a room EQ, a meter's range, anything set for the room or the set rather than
+for the sound. No preset may set them (the build stops if one does), and the plugin's default applies until the player
+changes them. Presets the player saves on the MPC store them like any other parameter.
+
 **Values** are plain, in the parameter's own units: Hz for a frequency, dB for a gain, `true`/`false` for a switch, and for a choice the **label** (`"Saw"`) or its number. Prefer labels: they survive a reordered list. The tools check each value against the plugin and say exactly what is wrong (unknown id with a "did you mean", a number outside the range, a choice that does not exist). The order of the file is the order of the presets.
 
 ### What gets made
