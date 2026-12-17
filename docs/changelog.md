@@ -2,6 +2,21 @@
 
 All notable changes to the MPC Plugin SDK are recorded here, newest first.
 
+## Unreleased
+
+### New
+
+- **More pages without the ">" key.** Pages that belong together can share one of the six keys under the MPC
+  screen: press the key again for its next page, as in the MPC's own instruments. Tried on an MPC XL.
+- **Q-Links in Program mode play the first page.** When the knobs follow the track instead of the screen, they now
+  control the first page's controls, each on the same knob as on that page, instead of whichever parameters came
+  first in the code. Plugins get this when they are rebuilt. Tried on an MPC XL.
+
+### Fixed
+
+- The build no longer warns about a picture that sits where another mode's controls go, when the two are never
+  shown together.
+
 ## 1.2
 
 ### New

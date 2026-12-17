@@ -609,13 +609,15 @@ def check_qlink_rects(rep, tabs):
                     continue
                 box = parse_box(b["bounds"])
                 label = ch["componentData"]["name"]
+                kind = ch["componentData"].get("type")
                 data = ch["componentData"].get("data") or {}
+                shown = shown_when(b)
             except (KeyError, TypeError, AttributeError):
                 continue
             if isinstance(data, dict) and data.get("onImage") == data.get("offImage") == "hit_area.png":
                 continue        # an invisible tap area (draws nothing, so a rectangle cannot be seen to cut it)
             if box and (box[2] - box[0]) * (box[3] - box[1]) < 0.5 * 1280 * 628:   # not a full-tab background image
-                boxes.append((label, box))
+                boxes.append((label, box, kind, shown))
         for ri, r in enumerate(rects):
             if r is None:
                 continue
@@ -623,12 +625,20 @@ def check_qlink_rects(rep, tabs):
                 rep.warn('Tab "%s": Q-Link rectangle %d runs off the 1280 x 628 tab area' % (name, ri + 1))
                 problems += 1
             inside = []
-            for label, b in boxes:
+            enclosed = [(k, w) for _l, b, k, w in boxes
+                        if b[0] >= r[0] and b[1] >= r[1] and b[2] <= r[2] and b[3] <= r[3]]
+            for label, b, kind, shown in boxes:
                 ix, iy = min(r[2], b[2]) - max(r[0], b[0]), min(r[3], b[3]) - max(r[1], b[1])
                 if ix <= 0 or iy <= 0:
                     continue
                 if b[0] >= r[0] and b[1] >= r[1] and b[2] <= r[2] and b[3] <= r[3]:
                     inside.append(b)
+                elif kind == "Image" and shown and enclosed and all(
+                        w and w[0] == shown[0] and w[1] != shown[1] for k, w in enclosed if k != "Image"):
+                    # A picture shown for one choice of a parameter, over a group whose controls are all shown for
+                    # other choices of it: the two are never on screen together (one mode's picture in the place
+                    # of another mode's controls), so the rectangle cannot be seen to cut it.
+                    continue
                 else:
                     rep.warn('Tab "%s": Q-Link rectangle %d cuts through the control "%s" (it overlaps it but does not enclose it). '
                              'Make the rectangle enclose the whole group, or move the control.' % (name, ri + 1, label))
@@ -642,6 +652,16 @@ def check_qlink_rects(rep, tabs):
                     problems += 1
     if not problems:
         rep.ok("TUI.json: Q-Link group rectangles enclose their controls evenly")
+
+
+def shown_when(bounds):
+    """(parameter handle, choice index) when a component is shown only for one choice of a parameter
+    (an "IndexedEnabling/<index>/<count>/<handle>" invalidating handle, as visibleWhen writes), else None."""
+    for h in bounds.get("additionalInvalidatingHandles") or []:
+        parts = str(h).split("/", 3)
+        if len(parts) == 4 and parts[0] == "IndexedEnabling":
+            return (parts[3], parts[1])
+    return None
 
 
 def check_skins(rep, skins_dir, nparams):

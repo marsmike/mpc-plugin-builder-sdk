@@ -161,6 +161,19 @@
                 },
                 false
             ]
+        },
+        "programQLinks": {
+            "description": "The page whose knobs the Q-Links take in the MPC's Program (Track) Q-Link mode, when the knobs follow the track instead of the screen: its name or 0-based index. Each knob gets the control it has on that page; knobs the page leaves free get the first automatable parameters it does not have. Default: the first page, so make the first page the plugin's 16 most played controls.",
+            "oneOf": [
+                {
+                    "type": "string",
+                    "minLength": 1
+                },
+                {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            ]
         }
     },
     "additionalProperties": false,
@@ -202,6 +215,11 @@
                     "items": {
                         "$ref": "#/definitions/control"
                     }
+                },
+                "subPage": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "true: this page shares the function key of the page before it instead of having a key of its own. Pressing that key again cycles through the pages on it, and the MPC draws a dot per page under its label, which shows the name of the page on screen. Up to 8 pages per key (an MPE page on the key counts). Use it to keep a plugin with many pages on the six keys the MPC screen shows."
                 }
             },
             "additionalProperties": false

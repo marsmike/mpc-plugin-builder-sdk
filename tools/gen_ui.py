@@ -43,6 +43,8 @@ QLINK_PAD = 10                   # gap between a Q-Link group's rectangle and th
 QLINK_GROUPS = ("columns", "rows")
 MAX_CONTROLS_PER_PAGE = 16
 MAX_PAGES = 32
+MAX_SUBPAGES = 8                 # pages that share one function key (the MPC draws a dot per page under its label)
+FN_KEYS = 6                      # function keys the MPC screen shows; a seventh and later keys hide behind ">"
 FONT_NAME = "Titillium Web"
 
 DEFAULT_STYLE = {
@@ -57,9 +59,9 @@ WIDGETS = ("slider", "knob", "fader", "switch", "empty", "text")
 OVERLAYS = ("knob", "menu")
 POLARITIES = ("auto", "unipolar", "bipolar")
 CONTROL_KEYS = ("param", "widget", "visibleWhen", "text", "overlay", "polarity")
-PAGE_KEYS = ("name", "controls", "background", "art")
+PAGE_KEYS = ("name", "controls", "background", "art", "subPage")
 ART_KEYS = ("image", "x", "y", "w", "h", "param", "frames", "animated", "visibleWhen")
-UI_KEYS = ("pages", "style", "kit", "knobImage", "knobFrames", "qlinkGroups", "mpe")
+UI_KEYS = ("pages", "style", "kit", "knobImage", "knobFrames", "qlinkGroups", "mpe", "programQLinks")
 KIT_KEYS = ("theme", "accent")
 KIT_WIDGETS = ("knob", "fader", "switch")
 MAX_SWITCH_CHOICES = 4
@@ -144,8 +146,9 @@ def fail(where, msg, *hints):
 # params.json
 # --------------------------------------------------------------------------------------------
 class Param:
-    def __init__(self, index, name, kind, choices, default=None, display="", lo=None, hi=None):
+    def __init__(self, index, name, kind, choices, default=None, display="", lo=None, hi=None, automatable=True):
         self.index = index
+        self.automatable = automatable  # False for a parameter the plugin keeps to itself (a display value)
         self.min, self.max = lo, hi  # whole-number range of an "int" parameter, when params.json has it
         self.name = name
         self.kind = kind
@@ -205,7 +208,7 @@ def load_params_and_mpe(path):
         default = p.get("default")
         params.append(Param(index, str(p["name"]), kind, [str(c) for c in choices] if choices else None,
                             default if isinstance(default, (int, float)) and not isinstance(default, bool) else None,
-                            str(p.get("display", "")), p.get("min"), p.get("max")))
+                            str(p.get("display", "")), p.get("min"), p.get("max"), p.get("automatable") is not False))
     if not params:
         fail(path, "the plugin reports no parameters; there is nothing to lay out.",
              "Add parameters with addParam() in the plugin source, or use --no-ui in build.py.")
@@ -274,8 +277,10 @@ class Art:
 
 
 class Page:
-    def __init__(self, name, controls, background="", art=()):
+    def __init__(self, name, controls, background="", art=(), sub_page=False):
         self.name = name
+        self.sub_page = sub_page  # shares the function key of the page before it (pressing the key again shows it)
+        self.fn = self.sub = 0    # function key (0-based) and sub-page on that key (0-based): set by number_pages()
         self.background = background  # optional PNG file name (project assets/ folder), drawn behind the controls
         self.controls = controls  # list of Control, at most 16, in reading order
         self.art = list(art)      # list of Art, drawn in order over the background and under the controls
@@ -490,7 +495,14 @@ def load_ui(path, table):
         if not isinstance(art_spec, list):
             fail(where, '"art" must be an array of pictures')
         art = [parse_art(a, table, "%s.art[%d]" % (where, ai)) for ai, a in enumerate(art_spec)]
-        pages.append(Page(name, controls, os.path.basename(bg), art))
+        sub_page = pspec.get("subPage", False)
+        if not isinstance(sub_page, bool):
+            fail(where, '"subPage" must be true (this page shares the function key of the page before it) or false')
+        if sub_page and pi == 0:
+            fail(where, '"subPage" is true on the first page, but a sub-page shares the function key of the page '
+                        'before it and there is none.', 'Remove "subPage" from the first page.')
+        pages.append(Page(name, controls, os.path.basename(bg), art, sub_page))
+    number_pages(pages, path)
 
     uses_kit = any(c.widget in KIT_WIDGETS for pg in pages for c in pg.controls)
     if kit is None and uses_kit:
@@ -504,7 +516,52 @@ def load_ui(path, table):
         fail(path, '"qlinkGroups" must be "columns" or "rows", got %s' % json.dumps(groups),
              "It says whether a Q-Link group of four is a column or a row of the 4 x 4 grid.")
     mpe_cfg = parse_mpe_option(data.get("mpe"), pages, path)
-    return pages, style, knob_image, frames, kit, groups, mpe_cfg
+    program = None
+    if "programQLinks" in data:
+        program = find_page(data["programQLinks"], pages, path + ' "programQLinks"')
+    return pages, style, knob_image, frames, kit, groups, mpe_cfg, program
+
+
+def number_pages(pages, path="ui.json"):
+    """Give every page its function key and its place on that key: a page with "subPage" shares the key of the
+    page before it. Returns the number of function keys."""
+    fn = -1
+    for pg in pages:
+        if pg.sub_page:
+            prev = pages[pages.index(pg) - 1]
+            pg.fn, pg.sub = prev.fn, prev.sub + 1
+            if pg.sub >= MAX_SUBPAGES:
+                fail(path, 'page "%s" would be page %d on the function key of "%s"; a key holds at most %d pages.'
+                     % (pg.name, pg.sub + 1, pages[pages.index(pg) - pg.sub].name, MAX_SUBPAGES),
+                     'Give it a function key of its own (leave out "subPage").')
+        else:
+            fn += 1
+            pg.fn, pg.sub = fn, 0
+    return fn + 1
+
+
+def key_pages(pages, fn):
+    """The pages on function key fn, in order."""
+    return [pg for pg in pages if pg.fn == fn]
+
+
+def find_page(spec, pages, where):
+    """A page given by its name (case ignored) or 0-based index in "pages": its index."""
+    names = [pg.name for pg in pages]
+    if isinstance(spec, bool) or not isinstance(spec, (int, str)):
+        fail(where, "must be a page name or a 0-based page index")
+    if isinstance(spec, int):
+        if not 0 <= spec < len(pages):
+            fail(where, "%d is out of range: there are %d pages (0..%d)" % (spec, len(pages), len(pages) - 1))
+        return spec
+    if spec in names:
+        return names.index(spec)
+    lowered = [n.lower() for n in names]
+    if spec.lower() not in lowered:
+        close = difflib.get_close_matches(spec, names, n=1)
+        fail(where, 'no page named "%s".' % spec, "Pages: " + ", ".join('"%s"' % n for n in names),
+             ('Did you mean "%s"?' % close[0]) if close else "")
+    return lowered.index(spec.lower())
 
 
 def parse_kit(spec, path, accent_in_style, style):
@@ -545,6 +602,7 @@ def auto_pages(params):
     if len(pages) > MAX_PAGES:
         fail(None, "the plugin has %d parameters, which needs %d pages; the MPC supports at most %d tabs."
              % (len(params), len(pages), MAX_PAGES), "Write a ui.json that lays out only the parameters you need.")
+    number_pages(pages)
     return pages
 
 
@@ -801,23 +859,7 @@ def parse_mpe_option(spec, pages, path):
     if not isinstance(spec, dict):
         fail(where, 'must be false (no MPE settings page) or an object like {"page": "OSC", "button": {"x": 1141, "y": 2}}')
     check_keys(where, spec, MPE_KEYS)
-    page = spec.get("page", 0)
-    names = [pg.name for pg in pages]
-    if isinstance(page, bool) or not isinstance(page, (int, str)):
-        fail(where, '"page" must be a page name or a 0-based page index')
-    if isinstance(page, int):
-        if not 0 <= page < len(pages):
-            fail(where, '"page" %d is out of range: there are %d pages (0..%d)' % (page, len(pages), len(pages) - 1))
-        cfg["page"] = page
-    elif page in names:
-        cfg["page"] = names.index(page)
-    else:
-        lowered = [n.lower() for n in names]
-        if page.lower() not in lowered:
-            close = difflib.get_close_matches(page, names, n=1)
-            fail(where, 'no page named "%s".' % page, "Pages: " + ", ".join('"%s"' % n for n in names),
-                 ('Did you mean "%s"?' % close[0]) if close else "")
-        cfg["page"] = lowered.index(page.lower())
+    cfg["page"] = find_page(spec.get("page", 0), pages, where + ' "page"')
     button = spec.get("button", True)
     if button is False:
         cfg["button"] = None
@@ -971,9 +1013,9 @@ def mpe_dimmer(name, image, on_param, bounds):
                  remap=[("Data", on_param.handle)], invalidating=["IndexedEnabling/0/2/%s" % on_param.handle])
 
 
-def mpe_nav(n_subtabs=MPE_SUBTABS):
-    """The MPE page's way back: a Back button to the host page (sub-tab 0 of n_subtabs on its function key)."""
-    return [entry("Back", "Button", button_data("mpe_back.png", "mpe_back.png", 0, n_subtabs), "7 0 76 76", "No",
+def mpe_nav(n_subtabs=MPE_SUBTABS, back=0):
+    """The MPE page's way back: a Back button to the host page (sub-tab `back` of n_subtabs on its function key)."""
+    return [entry("Back", "Button", button_data("mpe_back.png", "mpe_back.png", back, n_subtabs), "7 0 76 76", "No",
                   "Show", "Always", remap=[("Data", "CurrentSubTab")])]
 
 
@@ -1044,7 +1086,7 @@ def bounds_of(e):
     return dict(dict(e)["bounds"])["bounds"]
 
 
-def mpe_tab(mpe, style, n_subtabs=MPE_SUBTABS):
+def mpe_tab(mpe, style, n_subtabs=MPE_SUBTABS, back=0):
     """The MPE page, laid out like the desktop pop-up (all y values on the 1280 x 628 page):
         0..76     Back, "MPE"
         80..618   panel: MIDI Settings (heading, MPE On and Param Lock; zone box left, Channels / Bend Range right),
@@ -1129,7 +1171,7 @@ def mpe_tab(mpe, style, n_subtabs=MPE_SUBTABS):
         for r, p_ in enumerate(knobs[:4]):
             qlinks[(14 + col) - 4 * r] = p_
     # While MPE is off everything under the MIDI Settings row is dimmed (MPE On and its Param Lock stay usable).
-    children = ([mpe_image("panel", "mpe_panel.png", "10 80 1260 538")] + mpe_nav(n_subtabs) + head + body +
+    children = ([mpe_image("panel", "mpe_panel.png", "10 80 1260 538")] + mpe_nav(n_subtabs, back) + head + body +
                 [mpe_dimmer("MPE off", "mpe_dim_settings.png", p["on"], "11 143 1258 474")])
     return children, rects, qlinks
 
@@ -1294,21 +1336,26 @@ def build_tui(pages, params, style, knob_image, frames, kit_assets, groups="colu
     replacements = [obj(("key", "Parameter %d" % i), ("value", v)) for i, v in sorted(strings.items())]
 
     tabs = []
+    host_page = pages[mpe["page"]] if mpe is not None else None
     for ti, page in enumerate(pages):
-        host = mpe is not None and mpe["page"] == ti
+        host = page is host_page
+        on_key = key_pages(pages, page.fn)
+        # The MPE page follows the last page on its host's function key.
+        mpe_last = host_page is not None and host_page.fn == page.fn and page is on_key[-1]
+        mpe_sub, n_subtabs = (len(on_key), len(on_key) + 1) if host_page is not None and host_page.fn == page.fn else (0, 0)
         extra = ()
         if host and mpe["button"]:
             # Q-Link rectangles are outlines that take no taps, and a slot's outer FOCUS_INSET px hold nothing to
             # tap, so the tap area may reach into both.
             slots = [(SLOT_X[i % 4] + FOCUS_INSET, SLOT_Y[i // 4] + FOCUS_INSET, SLOT_W - 2 * FOCUS_INSET,
                       SLOT_H - 2 * FOCUS_INSET) for i, c in enumerate(page.controls) if c.widget != "empty"]
-            extra = mpe_button_entries(mpe["spec"], style, mpe["button"], obstacles=slots)
-        tabs.append(obj(("version", 1), ("tabName", page.name), ("fnKeyIndex", ti), ("fnKeySubIndex", 0),
+            extra = mpe_button_entries(mpe["spec"], style, mpe["button"], mpe_sub, n_subtabs, obstacles=slots)
+        tabs.append(obj(("version", 1), ("tabName", page.name), ("fnKeyIndex", page.fn), ("fnKeySubIndex", page.sub),
                         ("componentDefinition", tab_component(page, style, extra) if extra else tab_component(page, style)),
                         ("qlinkBoundsData", qlink_rects(page, groups))))
-        if host:
-            children, rects, _q = mpe_tab(mpe["spec"], style)
-            tabs.append(obj(("version", 1), ("tabName", MPE_TAB_NAME), ("fnKeyIndex", ti), ("fnKeySubIndex", 1),
+        if mpe_last:
+            children, rects, _q = mpe_tab(mpe["spec"], style, n_subtabs, host_page.sub)
+            tabs.append(obj(("version", 1), ("tabName", MPE_TAB_NAME), ("fnKeyIndex", page.fn), ("fnKeySubIndex", mpe_sub),
                             ("componentDefinition", component_definition([], children, style["background"])),
                             ("qlinkBoundsData", rects)))
 
@@ -1322,29 +1369,47 @@ def build_tui(pages, params, style, knob_image, frames, kit_assets, groups="colu
     return obj(("pageData", page_data))
 
 
-def build_qlinks(pages, params, groups="columns", mpe=None):
+def page_qlinks(page):
+    """{Q-Link number: parameter index} for the knobs a page's controls take (the knob beside each control)."""
+    assigned = {}
+    for i, ctl in enumerate(page.controls):
+        if ctl.param is not None:
+            row, col = divmod(i, 4)
+            assigned[slot_qlink(row, col)] = ctl.param.index
+    return assigned
+
+
+def program_qlinks(pages, params, program=None):
+    """The knobs in the MPC's Program (Track) Q-Link mode: those of the page `program` (index; the first page when
+    None), each on the same knob as on that page, so a hand that knows the page knows the knobs. A knob the page
+    leaves free gets the first automatable parameter, in index order, that the page does not have."""
+    assigned = page_qlinks(pages[program or 0])
+    taken = set(assigned.values())
+    spare = [p.index for p in sorted(params, key=lambda p: p.index) if p.index not in taken and p.automatable]
+    for q in range(1, 17):
+        if q not in assigned and spare:
+            assigned[q] = spare.pop(0)
+    return assigned
+
+
+def build_qlinks(pages, params, groups="columns", mpe=None, program=None):
     entries = []
+    host_page = pages[mpe["page"]] if mpe is not None else None
     for ti, page in enumerate(pages):
-        assigned = {}
-        for i, ctl in enumerate(page.controls):
-            if ctl.param is not None:
-                row, col = divmod(i, 4)
-                assigned[slot_qlink(row, col)] = ctl.param.index
+        assigned = page_qlinks(page)
         qmap = Obj(("Q-Link %d" % q, assigned.get(q, -1)) for q in range(1, 17))
-        entries.append(obj(("Tab", ti + 1), ("SubTab", 1), ("Bank Direction", "RowTopDown" if groups == "rows" else "Column"), ("Q-Links", qmap)))
-        if mpe is not None and mpe["page"] == ti:
+        entries.append(obj(("Tab", page.fn + 1), ("SubTab", page.sub + 1), ("Bank Direction", "RowTopDown" if groups == "rows" else "Column"), ("Q-Links", qmap)))
+        if host_page is not None and host_page.fn == page.fn and page is key_pages(pages, page.fn)[-1]:
             # The MPE sub-page: a column of knobs per group (MIDI Settings: On, Zone, Channels, Bend Range top-down;
             # then one column per expression: On, Dest., Depth top-down).
             _c, _r, q = mpe_tab(mpe["spec"], {"accent": "0", "text": "0", "background": "0", "muted": "0"})
             qmap = Obj(("Q-Link %d" % n, q[n].index if n in q else -1) for n in range(1, 17))
-            entries.append(obj(("Tab", ti + 1), ("SubTab", 2), ("Bank Direction", "Column"), ("Q-Links", qmap)))
-    by_index = {p.index: p for p in params}
-    first16 = sorted(by_index)[:16]
-    program = Obj(("Q-Link %d" % (q + 1), first16[q] if q < len(first16) else -1) for q in range(16))
+            entries.append(obj(("Tab", page.fn + 1), ("SubTab", page.sub + 2), ("Bank Direction", "Column"), ("Q-Links", qmap)))
+    prog = program_qlinks(pages, params, program)
     return obj(("version", 4),
                ("info", obj(("version", 1), ("type", "CompleteDescription"))),
                ("Screen Mode Q-Links", obj(("version", 4), ("map", entries))),
-               ("Program Mode Q-Links", program))
+               ("Program Mode Q-Links", Obj(("Q-Link %d" % q, prog.get(q, -1)) for q in range(1, 17))))
 
 
 def make_ui_kit_mpe_assets():
@@ -1427,11 +1492,12 @@ def generate(params_path, ui_path, out_dir, assets_dir=None, quiet=False, kit_ca
     table = ParamTable(params)
     spec = detect_mpe(params, mpe_flag)
     if ui_path:
-        pages, style, knob_image, frames, kit, groups, mpe_cfg = load_ui(ui_path, table)
+        pages, style, knob_image, frames, kit, groups, mpe_cfg, program = load_ui(ui_path, table)
     else:
         # The MPE parameters have their own pages, so the automatic pages leave them out.
         shown = [p for p in params if spec is None or p not in spec.params] or params
         pages, style, knob_image, frames, kit, groups = auto_pages(shown), dict(DEFAULT_STYLE), None, 127, None, "columns"
+        program = None
         mpe_cfg = parse_mpe_option(None, pages, "ui.json")
     mpe = None
     if spec is not None and mpe_cfg["enabled"]:
@@ -1465,14 +1531,22 @@ def generate(params_path, ui_path, out_dir, assets_dir=None, quiet=False, kit_ca
                 if not os.path.isfile(os.path.join(assets_dir, a.image)):
                     print('gen_ui: WARNING: page "%s" art "%s" not found in %s; it will be missing on the MPC.'
                           % (pg.name, a.image, assets_dir))
-    if len(pages) > 6 and not quiet:
-        print("gen_ui: NOTE: %d pages; the MPC screen has six function keys, so tabs beyond the sixth are untested." % len(pages))
+    n_keys = pages[-1].fn + 1
+    if mpe is not None:
+        on_key = key_pages(pages, pages[mpe["page"]].fn)
+        if len(on_key) + 1 > MAX_SUBPAGES:
+            fail(ui_path, 'the function key of page "%s" holds %d pages and the MPE settings page; a key holds at most %d.'
+                 % (pages[mpe["page"]].name, len(on_key), MAX_SUBPAGES), 'Host the MPE page on another page ("mpe": {"page": ...}).')
+    if n_keys > FN_KEYS and not quiet:
+        print('gen_ui: NOTE: %d function keys; the MPC screen shows %d, so pages from "%s" on are behind ">". Put pages '
+              'that belong together on one key ("subPage": true) to keep every page in reach.'
+              % (n_keys, FN_KEYS, key_pages(pages, FN_KEYS - 1)[0].name))
 
     os.makedirs(out_dir, exist_ok=True)
     kit_dir, kit_assets = (kit_dir_for(kit, kit_cache, out_dir, make_ui_kit_mpe_assets() if mpe else ())
                            if kit else (None, {}))
     tui = build_tui(pages, params, style, knob_image, frames, kit_assets, groups, mpe)
-    qlinks = build_qlinks(pages, params, groups, mpe)
+    qlinks = build_qlinks(pages, params, groups, mpe, program)
     shipped = referenced_images(tui, set()) | desktop_images(assets_dir)
     if kit_dir and os.path.abspath(kit_dir) != os.path.abspath(out_dir):
         for img in sorted(shipped):
@@ -1496,8 +1570,8 @@ def generate(params_path, ui_path, out_dir, assets_dir=None, quiet=False, kit_ca
         f.write(dump_json(qlinks) + "\n")
     if not quiet:
         n_controls = sum(1 for pg in pages for c in pg.controls if c.param is not None)
-        print("gen_ui: wrote %s and %s (%d page%s, %d bound control%s, %s%s)"
-              % (tui_path, q_path, len(pages), "" if len(pages) == 1 else "s",
+        print("gen_ui: wrote %s and %s (%d page%s on %d function key%s, %d bound control%s, %s%s)"
+              % (tui_path, q_path, len(pages), "" if len(pages) == 1 else "s", n_keys, "" if n_keys == 1 else "s",
                  n_controls, "" if n_controls == 1 else "s",
                  "layout from " + ui_path if ui_path else "auto layout",
                  ", kit " + kit["theme"] + (" accent " + kit["accent"] if kit["accent"] else "") if kit else ""))

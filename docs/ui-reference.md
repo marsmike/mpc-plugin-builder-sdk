@@ -1673,7 +1673,7 @@ hardware's Program (Track) Q-Link mode.
 | `map[].SubTab` | int | yes | | **1-based** sub-tab number; `1` when the tab has no sub-tabs. |
 | `map[]."Bank Direction"` | enum | yes | `"Column"`, `"ColumnBottomUp"`, `"Row"`, `"RowTopDown"` | How hardware with fewer than 16 knobs banks through the 16 assignments. See 8.3. |
 | `map[]."Q-Links"` | object | yes | | Keys `"Q-Link 1"` .. `"Q-Link 16"`, all present. Value: **0-based** parameter index, or `-1` for unassigned. |
-| `Program Mode Q-Links` | object | yes | | Keys `"Q-Link 1"` .. `"Q-Link 16"`. The parameters the knobs control in Program/Track Q-Link mode, i.e. when the user has banked the knobs to "the program's plugin" rather than to the screen. Use the plugin's 16 most important parameters, or the first 16 in index order. |
+| `Program Mode Q-Links` | object | yes | | Keys `"Q-Link 1"` .. `"Q-Link 16"`. The parameters the knobs control in Program/Track Q-Link mode, i.e. when the user has banked the knobs to "the program's plugin" rather than to the screen. Use the plugin's 16 most important parameters, or the first 16 in index order. The generator gives them the first page's knobs (or the page `programQLinks` names in `ui.json`), each on the knob it has on that page. |
 
 Entries for a tab/sub-tab that is not in the map have no assignments. A tab
 whose controls are bound with `Parameter N` still works on the touch screen

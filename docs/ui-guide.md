@@ -65,6 +65,7 @@ How a UI should look and behave (touch target sizes, text sizes, contrast, the d
 | Field | Meaning |
 |---|---|
 | `pages[].name` | Function-key label. Up to 32 pages. |
+| `pages[].subPage` | `true`: the page shares the function key of the page before it instead of getting its own (see "More pages than keys" below). |
 | `pages[].background` | Optional: a PNG from the project's `assets/` folder (copied into `Plugin Skins/` by the build) drawn behind that page's controls, over the background colour. Size it to the 1280-wide touch screen area of the tab. |
 | `pages[].art[]` | Optional pictures placed anywhere on the page, over the background and under the controls (see "Pictures on a page" below). |
 | `pages[].controls[]` | Up to 16 entries. A plain string is a parameter **name** exactly as declared in code (`floatParam("cutoff", "Cutoff", ...)` → `"Cutoff"`), shown as a generic slider (so use the object form with a `widget` instead); the string `"empty"` leaves the slot blank. |
@@ -77,6 +78,7 @@ How a UI should look and behave (touch target sizes, text sizes, contrast, the d
 | `qlinkGroups` | `"columns"` (default) or `"rows"`: whether a Q-Link group of four (and its on-screen rectangle) is a column or a row of the 4 × 4 grid. One setting for the whole plugin. |
 | `knobImage`, `knobFrames` | Optional: your own film-strip PNG from the project's `assets/` folder for `"knob"` widgets instead of the kit's. `tools/make_knob.py` can generate a plain one. |
 | `mpe` | Only for MPE instruments: where the generated MPE settings page goes. Leave it out for the defaults, or see "MPE settings page" below. |
+| `programQLinks` | The page whose knobs the Q-Links take in the MPC's Program (Track) Q-Link mode: its name or 0-based index. Default: the first page (see "The knobs in Program mode" below). |
 
 Every bool and choice parameter you reference is given discrete steps on the data wheel and the overlay, using the choice labels from your code.
 
@@ -135,6 +137,41 @@ Rules of thumb:
 - One theme per plugin. `mpc-red` matches the MPC; `amber` suits drums and analogue-style synths, `cyan` delays, reverbs and digital effects, `lime` and `violet` playful instruments, `mono` utilities. An `accent` colour makes the kit match a brand.
 - Do not rely on colour alone; the MPC screen is small and often viewed from an angle. Short names and unit-bearing value text (`1.2 kHz`, `-6.0 dB`, `1/8T`) matter more than the graphics.
 
+## More pages than keys
+
+The MPC screen shows six function keys under the page; a seventh page and later ones hide behind a seventh key,
+`>`, two presses away. Keep every page in reach by putting pages that belong together on one key: give each page
+after the first on a key `"subPage": true`.
+
+```json
+"pages": [
+  { "name": "MAIN",    "controls": [ ... ] },
+  { "name": "OSC 1",   "controls": [ ... ] },
+  { "name": "OSC 2",   "controls": [ ... ], "subPage": true },
+  { "name": "NOISE",   "controls": [ ... ], "subPage": true },
+  { "name": "FILTER",  "controls": [ ... ] }
+]
+```
+
+Here OSC 1, OSC 2 and NOISE share the second key. The key shows the name of the page on screen, with a dot per
+page under it; pressing the key again shows the next page on it, and after the last one the first again. The knobs
+follow the page on screen, sub-pages included. One control may appear on two pages (Cutoff on an overview page and
+on the filter page): both edit the same parameter. A key takes up to eight pages; an MPE settings page on that key
+counts. The build notes when a plugin has more than six keys. In the MPC desktop software, without a desktop layout
+of its own, every page appears as a panel, sub-pages included (`desktop-gui.md`).
+
+Seen on an MPC XL (MPC OS 3.11): the key cycles through its pages, its label changes with them, and the knobs, a
+control shown on two pages and an MPE page after a key's pages all work.
+
+## The knobs in Program mode
+
+Besides following the screen, the Q-Links have modes that follow the track (Program or Track mode, set from the
+MPC's Q-Link screen). There the knobs control a fixed set of the plugin's parameters, `Program Mode Q-Links` in
+`Q-Links.json`. The generator gives them the knobs of the first page, each on the same knob as on that page; a knob
+page 1 leaves free gets the first automatable parameter page 1 does not have. Make page 1 the plugin's most played
+controls, or name another page with `"programQLinks": "<page name>"`. Seen on an MPC XL, whose Track Q-Link mode
+then shows page 1's controls in page 1's arrangement; not yet tried on an MPC with fewer knobs.
+
 ## Looking at it without an MPC
 
 `python tools/preview_ui.py plugins/MyPlugin` draws each page of the built plugin to `plugins/MyPlugin/build/preview/` (1280 × 628 PNGs with the real fonts, kit graphics and default values), plus what the MPC desktop software shows. It lists problems such as text wider than its box. `--set "Wave=Saw"` draws the pages with a parameter changed, to check conditional controls. Needs Pillow.
@@ -177,9 +214,9 @@ find the settings where they expect them. It is one page, **MPE**:
 - Every switch and button is tapped directly: MPE On and the expression switches, Param Lock (a tap switches it),
   the zone and octave buttons.
 
-The page is a sub-page of one of your pages: it shares that page's function key and has no key of its own. That
-page gets an **MPE** button at its top right (with a lamp that is lit while MPE is on), which opens the MPE page;
-its Back button returns. The host page is sub-page 0 and MPE is 1. The Q-Links follow the page on screen: knob
+The page is a sub-page of one of your pages: it shares that page's function key and has no key of its own, and
+comes after any pages of yours on that key (`"subPage"`). That page gets an **MPE** button at its top right (with a
+lamp that is lit while MPE is on), which opens the MPE page; its Back button returns to that page. The Q-Links follow the page on screen: knob
 column 1 is MPE on/off, Zone, Channels and Bend Range; column 2 is Press (on/off, Dest., Depth), column 3 Slide;
 in a plugin with an arpeggiator column 4 is Arp Press on/off and Depth, then Arp Slide on/off and Depth.
 
@@ -210,4 +247,4 @@ pop-up instead (`mpe_button()` and `mpe_popup()`).
 
 ## What the generator cannot do
 
-Vertical faders, live displays (an envelope drawn from its values, a pattern that changes with two parameters; a picture can follow only one parameter), XY pads and sub-tabs of your own (the generator makes a sub-page only for the MPE settings). All are possible in the full format; see `ui-reference.md` and the hand-written section of `ui-kit/README.md`.
+Vertical faders, live displays (an envelope drawn from its values, a pattern that changes with two parameters; a picture can follow only one parameter), XY pads and buttons on a page that switch to another page. All are possible in the full format; see `ui-reference.md` and the hand-written section of `ui-kit/README.md`.

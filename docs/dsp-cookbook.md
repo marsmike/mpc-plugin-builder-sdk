@@ -209,9 +209,10 @@ Inside `handle()`:
   musically. The data wheel steps through them; `ui.json` can hide controls depending on a
   choice (`visibleWhen`).
 - **Bools**: `boolParam` shows Off/On.
-- **Order matters**: the first 16 parameters are the default Q-Link assignments in Program
-  mode and the default UI page. Put the most played-with ones first. Parameter 0 should be
-  harmless when toggled (see rule 9).
+- **Order matters**: without a `ui.json`, the first 16 parameters make the first page and the
+  knobs in Program mode; with one, the first page decides both (`ui-guide.md`, "The knobs in
+  Program mode"). Put the most played-with ones first. Parameter 0 should be harmless when
+  toggled (see rule 9).
 - **ids never change** once a plugin is released: saved projects look parameters up by id.
   Renaming the display name is fine; renaming the id loses the saved value.
 - 16 controls per page, at most ~4 pages: more than ~50 parameters is hard to use on the
